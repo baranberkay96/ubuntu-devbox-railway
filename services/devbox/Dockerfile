@@ -47,8 +47,13 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-# Base system and developer toolchain from the Ubuntu archive.
-RUN apt-get update \
+# Base system and developer toolchain from the Ubuntu archive. apt retries
+# every download: a dropped mirror connection would fail the build.
+RUN printf 'Acquire::Retries "5";\nAcquire::http::Timeout "60";\nAcquire::https::Timeout "60";\n' \
+      > /etc/apt/apt.conf.d/80-devbox-retries \
+ && for attempt in 1 2 3 4 5; do apt-get update && break; \
+      echo "WARNING: apt-get update failed (attempt ${attempt}/5); retrying." >&2; \
+      [ "$attempt" = 5 ] && exit 1; rm -rf /var/lib/apt/lists/partial/*; sleep $((attempt * 10)); done \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl wget gnupg sudo tini tzdata \
       openssh-server openssh-client \
@@ -133,6 +138,7 @@ RUN case "$(dpkg --print-architecture)" in \
 # corepack (yarn/pnpm shims) left the Node.js tarball with Node 25; it comes
 # from npm now.
 RUN npm install -g --no-fund --no-audit \
+      --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000 \
       "corepack@${PIN_COREPACK}" \
       "@openai/codex@${PIN_CODEX}" \
       "@google/gemini-cli@${PIN_GEMINI_CLI}" \
